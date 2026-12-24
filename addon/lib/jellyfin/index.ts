@@ -63,6 +63,7 @@ import { listSeasonFingerprints, saveSeasonFingerprint } from './fingerprints';
 import { isAnimeTitle, showIdentity } from './canonicalIds';
 import { keepsAnimeOnly, sourceFor } from './trackerSource';
 import { refreshSeriesIndex, seriesIndex, warmSeriesIndex } from './episodeIndex';
+import { toStreamId } from '../streamIds';
 import { authorizeQuickConnect, claimQuickConnect, initiateQuickConnect, quickConnectResult, readQuickConnect } from './quickConnect';
 import { playbackAllowed, viewingTimeZone } from './viewingHours';
 import { avatarTag, everyoneUserId, keepsUnderProfileCap, listProfiles, profileById, profileByName, profileByUserId, profileKey, profileTags, scopeConfigToProfile, type Profile } from './profiles';
@@ -1901,6 +1902,11 @@ export function createJellyfinRouter(options: { loginRateLimit?: any } = {}): an
 
   const limitedSources = new WeakSet<any>();
 
+  const streamIdFor = async (req: any, descriptor: any): Promise<string | null> => {
+    const id = stremioIdFor(descriptor);
+    return id && descriptor.k === 'episode' ? toStreamId(req.params.userUUID, id) : id;
+  };
+
   const resolveMediaSources = async (
     req: any,
     descriptor: any,
@@ -1909,7 +1915,7 @@ export function createJellyfinRouter(options: { loginRateLimit?: any } = {}): an
     support: PlaySupport = {}
   ): Promise<any[]> => {
     if (!descriptor || (descriptor.k !== 'movie' && descriptor.k !== 'episode')) return [];
-    const stremioId = stremioIdFor(descriptor);
+    const stremioId = await streamIdFor(req, descriptor);
     if (!stremioId) return [];
     const tracks = trackChoiceFor(req, descriptor);
     return resolveSourcesFor(req, descriptor.k === 'movie' ? 'movie' : 'series', stremioId, runtimeTicks, { live: false, refresh, support, tracks });
@@ -1990,7 +1996,7 @@ export function createJellyfinRouter(options: { loginRateLimit?: any } = {}): an
 
   // What the picker says when a resolve leaves nothing to list.
   const streamFailure = async (req: any, descriptor: any): Promise<string> => {
-    const stremioId = stremioIdFor(descriptor);
+    const stremioId = (await streamIdFor(req, descriptor)) ?? '';
     const stremioType = descriptor.k === 'movie' ? 'movie' : 'series';
     const config = await loadConfig(req);
     const key = streamCacheKey(req.params.userUUID, profileKey(config), stremioType, stremioId, clientFor(req, config));
@@ -2019,7 +2025,7 @@ export function createJellyfinRouter(options: { loginRateLimit?: any } = {}): an
 
   const streamsKnown = async (req: any, descriptor: any): Promise<'cached' | 'fetching' | null> => {
     if (!descriptor || (descriptor.k !== 'movie' && descriptor.k !== 'episode')) return null;
-    const stremioId = stremioIdFor(descriptor);
+    const stremioId = await streamIdFor(req, descriptor);
     if (!stremioId) return null;
     const type = descriptor.k === 'movie' ? 'movie' : 'series';
     const config = await loadConfig(req);
@@ -2097,7 +2103,7 @@ export function createJellyfinRouter(options: { loginRateLimit?: any } = {}): an
       const wantsAddon = opts.addonFor && normaliseJellyfinId(source.Id) === normaliseJellyfinId(opts.addonFor);
       if (wantsAddon && base) {
         const descriptor = await decodeJellyfinId(itemId);
-        const videoId = descriptor ? stremioIdFor(descriptor) : null;
+        const videoId = descriptor ? await streamIdFor(req, descriptor) : null;
         if (videoId) {
           const type = descriptor.k === 'movie' ? 'movie' : 'series';
           const seen = new Set(tracks.map((t) => t.url));

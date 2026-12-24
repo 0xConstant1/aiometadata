@@ -8,6 +8,7 @@ import { initializeMapper } from './lib/id-mapper.js';
 import { initializeAnimeListMapper } from './lib/anime-list-mapper.js';
 import { initializeMappings } from './lib/id-mappings.js';
 import { initializeRatings } from './lib/imdbRatings.js';
+import { initializeImdbEpisodeList } from './lib/imdbEpisodeList.js';
 import { initializeTmdbNetworkIndex } from './lib/tmdb-network-index.js';
 import { initializeTmdbKeywordIndex } from './lib/tmdb-keyword-index.js';
 import { runCacheCleanup } from './cache-cleanup.js';
@@ -151,6 +152,11 @@ const initializationTasks: InitTask[] = [
       const { getImdbRatingsStatsForDashboard } = require('./lib/imdbRatings.js');
       return `${getImdbRatingsStatsForDashboard().count.toLocaleString()} ratings`;
     }
+  },
+  {
+    key: 'imdbEpisodeList',
+    timeoutMs: 30_000,
+    run: () => initializeImdbEpisodeList()
   },
   {
     key: 'tmdbNetworkIndex',

@@ -268,7 +268,7 @@ export function ProvidersSettings() {
         <SettingRow
           htmlFor="tvdb-normalize-year-seasons"
           label="Normalize Year Seasons"
-          description="Number year-based seasons 1, 2, 3… instead of TVDB's years (S2014). Changes those shows' episode ids, so turn it off only if your stream sources number them by year."
+          description="Number year-based seasons 1, 2, 3… instead of TVDB's years (S2014). Stream sources get IMDb's numbers where they are known; turn it off to always send TVDB's years."
           control={
             <Switch
               id="tvdb-normalize-year-seasons"

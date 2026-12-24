@@ -121,6 +121,11 @@ async function ownWatched(userUUID: string, config: any, drops: Set<string>): Pr
  * out the same way when any service behind them failed.
  */
 export async function buildWatchStatePull(userUUID: string, config: any, since: string | null): Promise<WatchStatePull> {
+  const { numberingVersion, pullForClient } = require('./streamIds');
+  return pullForClient(userUUID, await buildPull(userUUID, config, since, await numberingVersion(userUUID)));
+}
+
+async function buildPull(userUUID: string, config: any, since: string | null, numbering: string): Promise<WatchStatePull> {
   const { resumeSnapshot } = require('./jellyfin/resume');
   const { watchedSnapshot } = require('./jellyfin/watched');
   const { sourceFor } = require('./jellyfin/trackerSource');
@@ -175,7 +180,7 @@ export async function buildWatchStatePull(userUUID: string, config: any, since: 
     const database: any = require('./database');
     const signal = await database.playedSignal(userUUID, profileKey(config)).catch(() => null);
     const version = signal
-      ? createHash('sha256').update(`own:v1|${signal.count}|${signal.latest}${kept ? `|${kept}` : ''}`).digest('hex').slice(0, 16)
+      ? createHash('sha256').update(`own:v1|${signal.count}|${signal.latest}${kept ? `|${kept}` : ''}${numbering ? `|ids:${numbering}` : ''}`).digest('hex').slice(0, 16)
       : '';
     if (!version || since === version) return { version, items, ...(watchlist ? { watchlist } : {}) };
     const watched = await ownWatched(userUUID, config, drops).catch((error: any) => {
@@ -187,7 +192,7 @@ export async function buildWatchStatePull(userUUID: string, config: any, since: 
 
   const snapshot = await watchedSnapshot(userUUID, config, { patient: true });
   const version = snapshot.fingerprint
-    ? createHash('sha256').update(`${service}|${snapshot.fingerprint}${kept ? `|${kept}` : ''}`).digest('hex').slice(0, 16)
+    ? createHash('sha256').update(`${service}|${snapshot.fingerprint}${kept ? `|${kept}` : ''}${numbering ? `|ids:${numbering}` : ''}`).digest('hex').slice(0, 16)
     : '';
 
   if (!version || since === version) return { version, items, ...(watchlist ? { watchlist } : {}) };

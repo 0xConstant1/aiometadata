@@ -2,6 +2,7 @@
 // Copyright (C) 2026 cedya77 and AIOMetadata contributors, see NOTICE
 import { createHash } from 'crypto';
 import { envInt } from '../../utils/envNumber';
+import { fromStreamId } from '../streamIds';
 import { videoIdAliases } from './aliases';
 import {
   combineHistoryBodies,
@@ -26,7 +27,9 @@ const UNPLACED = 'Watched marks saved without a position were left out';
 // readHistoryFile keeps no more plays than this.
 const MAX_PLAYS = 10000;
 
-type Lists = { own: string[] | null; cinemeta: string[] | null };
+// Episode ids in one numbering, and the id kept here for each it spells otherwise.
+type List = { ids: string[]; kept: Map<string, string> };
+type Lists = { own: List[]; cinemeta: List | null };
 type Marks = { field: WatchedField; current: string | null };
 type Title = { id: string; marks: Marks[] };
 type Row = Found & { at: number | null; asOf?: number | null; progress?: { positionMs: number; runtimeMs: number } };
@@ -64,34 +67,52 @@ const placedFitting = (marks: Marks, ids: string[]): boolean => {
   return Boolean(placed && fitsCurrent(placed, ids, marks.current));
 };
 
+// Marks are bits counted from the anchor, so the numbering they were saved in is the one that has it nearest its place.
+const ownListFor = (field: WatchedField, own: List[]): List | null => {
+  const shift = ({ ids }: List): number => Math.abs(field.anchorLength - 1 - ids.indexOf(field.anchor));
+  return own.filter(({ ids }) => decodeWatched(field, ids)).sort((a, b) => shift(a) - shift(b))[0] ?? null;
+};
+
 // This server's list first, as most Stremio users watch through AIOMetadata; Cinemeta when it cannot place a show's marks.
 async function episodeLists(userUUID: string, title: Title): Promise<Lists> {
-  let own: string[] | null = null;
+  let own: List[] = [];
+  let kept = new Map<string, string>();
   try {
     const meta = await require('./items').fetchMeta(userUUID, 'series', title.id);
-    if (Array.isArray(meta?.videos)) own = sortedVideoIds(videoRefs(meta.videos));
+    if (Array.isArray(meta?.videos)) {
+      const videos: any[] = meta.videos;
+      kept = new Map(videos.filter((video) => video?._streamId).map((video) => [video._streamId, video.id]));
+      own = [{ ids: sortedVideoIds(videoRefs(videos.map((video) => ({ ...video, id: video?._streamId ?? video?.id })))), kept }];
+      // A library last saved before the show was renumbered spells it in the ids kept here.
+      if (kept.size) own.push({ ids: sortedVideoIds(videoRefs(videos)), kept: new Map() });
+    }
   } catch {
-    own = null;
+    own = [];
   }
-  const unplaced = title.marks.find((marks) => imdbOfAnchor(marks.field.anchor) && !(own && placedFitting(marks, own)));
+  const unplaced = title.marks.find((marks) => {
+    const list = ownListFor(marks.field, own);
+    return imdbOfAnchor(marks.field.anchor) && !(list && placedFitting(marks, list.ids));
+  });
   if (!unplaced) return { own, cinemeta: null };
   const videos = await idMapper.getCinemetaVideosForImdbSeries(imdbOfAnchor(unplaced.field.anchor)).catch(() => null);
-  return { own, cinemeta: Array.isArray(videos) ? sortedVideoIds(videoRefs(videos)) : null };
+  return { own, cinemeta: Array.isArray(videos) ? { ids: sortedVideoIds(videoRefs(videos)), kept } : null };
 }
 
-function watchedEpisodes(item: StremioItem, lists: Lists | undefined, miss: (name: string, reason: string) => void): { episodes: string[]; last: string | null } {
+function watchedEpisodes(item: StremioItem, lists: Lists | undefined, miss: (name: string, reason: string) => void): { episodes: string[]; last: string | null; list: List | null } {
   const field = parseWatched(item.state.watched);
   let episodes: string[] = [];
   let order: string[] | null = null;
+  let list: List | null = null;
   if (field) {
-    const decoded = [lists?.own, lists?.cinemeta].flatMap((ids) => {
-      const placed = ids ? decodeWatched(field, ids) : null;
-      return placed ? [{ placed, ids: ids! }] : [];
+    const decoded = [lists && ownListFor(field, lists.own), lists?.cinemeta].flatMap((from) => {
+      const placed = from ? decodeWatched(field, from.ids) : null;
+      return placed ? [{ placed, ids: from!.ids, from: from! }] : [];
     });
     const chosen = decoded.find(({ placed, ids }) => fitsCurrent(placed, ids, item.state.videoId)) ?? decoded[0];
     if (chosen) {
       episodes = chosen.placed;
       order = chosen.ids;
+      list = chosen.from;
     }
     if (order && unanchored(field)) {
       const kept = episodes.filter((id) => id === item.state.videoId || id === beforeCurrent(order!, item.state.videoId));
@@ -117,7 +138,7 @@ function watchedEpisodes(item: StremioItem, lists: Lists | undefined, miss: (nam
     const at = order && current ? order.indexOf(current) : -1;
     last = at > 0 ? (watched(order![at - 1]) ? order![at - 1] : null) : latestMark;
   } else last = watched(current) ? current : latestMark;
-  return { episodes: episodes.filter((id) => USABLE_VIDEO.test(id)), last };
+  return { episodes: episodes.filter((id) => USABLE_VIDEO.test(id)), last, list };
 }
 
 export const stremioHistorySource: HistorySource = {
@@ -159,6 +180,7 @@ export const stremioHistorySource: HistorySource = {
       return memo.get(key)!;
     };
     const withAliases = (id: string) => remembered(id, async () => unique([id, ...(await videoIdAliases(id, config).catch(() => [] as string[]))]));
+    const keptId = async (id: string, list: List | null) => (list ? list.kept.get(id) ?? id : fromStreamId(userUUID, id));
     const titleSpellings = (item: StremioItem) => {
       if (isAnimeId(item.id)) return withAliases(item.id);
       const [scheme, number] = item.id.split(':');
@@ -185,13 +207,13 @@ export const stremioHistorySource: HistorySource = {
           }
           if (resume) rows.progress.push({ ...row, at: state.lastWatched, progress: resume });
         } else {
-          const { episodes, last } = watchedEpisodes(item, looked.values.get(keys.get(item.id) ?? ''), miss);
+          const { episodes, last, list } = watchedEpisodes(item, looked.values.get(keys.get(item.id) ?? ''), miss);
           for (const episode of episodes) {
-            const spellings = await withAliases(episode);
+            const spellings = await withAliases(await keptId(episode, list));
             if (spellings.length) rows.marked.push({ spellings, kind, at: episode === last ? state.lastWatched : null, asOf: item.mtime });
           }
           if (resume && state.videoId && USABLE_VIDEO.test(state.videoId)) {
-            rows.progress.push({ spellings: await withAliases(state.videoId), kind, at: state.lastWatched, asOf: item.mtime, progress: resume });
+            rows.progress.push({ spellings: await withAliases(await keptId(state.videoId, list)), kind, at: state.lastWatched, asOf: item.mtime, progress: resume });
           }
         }
         if (item.listed) {

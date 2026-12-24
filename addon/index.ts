@@ -36,6 +36,7 @@ const consola = require('consola');
 const aiCatalogLogger = consola.withTag('AICatalog');
 const { stripReleaseAvailabilityForResponse } = require('./utils/releaseAvailability');
 const { sendJson } = require('./utils/sendJsonText');
+const { eventFromClient, fromStreamId, reportFromClient, withClientIds } = require('./lib/streamIds');
 
 const configApi = require('./lib/configApi');
 const database = require('./lib/database');
@@ -609,7 +610,10 @@ const respond = function (req, res, data, opts?) {
   applyImageCachePrefix(data);
 
   // Jellyfin's own reads stay in the process and date films by their home release.
-  if (req.params?.forJellyfin !== '1') stripReleaseAvailabilityForResponse(data);
+  if (req.params?.forJellyfin !== '1') {
+    stripReleaseAvailabilityForResponse(data);
+    data = withClientIds(data, req.params?.userUUID);
+  }
   // Jellyfin's in-process reads take the object itself.
   if (req.params?.forJellyfin !== '1' && data !== null && typeof data === 'object' && !ArrayBuffer.isView(data)) {
     return sendJson(req, res, data);
@@ -5079,7 +5083,7 @@ const catalogRoute = async function (req, res) {
       const metasDetailed = results.filter(Boolean);
 
       res.setHeader('Cache-Control', "max-age=10800, stale-while-revalidate=3600, stale-if-error=259200");
-      return res.json({ metasDetailed });
+      return res.json(withClientIds({ metasDetailed }));
 
     } catch (error) {
       logger.error("Calendar route error:", error);
@@ -5983,13 +5987,13 @@ addon.post(["/stremio/:userUUID/watch_state/push/:type/:id.json", "/stremio/:use
 
   try {
     const { acceptPushedEvent, senderClient } = require('./lib/jellyfin/pushedPlays');
+    const report = await reportFromClient(userUUID, id, req.body);
     const outcome = await acceptPushedEvent({
       userUUID,
       viewer,
       profileId: profileForViewer(config, userUUID, named)?.id ?? null,
       type,
-      id,
-      body: req.body,
+      ...report,
       client: senderClient(req.get('user-agent')),
       source: 'watchState',
     });
@@ -6166,18 +6170,19 @@ function stremioEventRoute(resource) {
       if (isRepeatEvent(scope, stremioEventTarget(event), stremioEventKey(event))) return;
 
       runInOrder(`${scope}|${stremioEventSlot(event)}`, async () => {
+        const own = await eventFromClient(userUUID, event);
         const playstate = require('./lib/jellyfin/playstate');
-        if (event.resource === 'player') {
-          const play = clientPlayOf(event);
+        if (own.resource === 'player') {
+          const play = clientPlayOf(own);
           return play ? playstate.recordClientPlay(viewerReq, play, 'stremio') : undefined;
         }
-        if (event.action === 'watched' || event.action === 'unwatched') {
-          const mark = clientMarkOf(event);
+        if (own.action === 'watched' || own.action === 'unwatched') {
+          const mark = clientMarkOf(own);
           return mark ? playstate.recordClientMark(viewerReq, mark, 'stremio') : undefined;
         }
         if (!syncsStremioLibrary(config)) return;
         const { setWatchlisted } = require('./lib/jellyfin/watchlist');
-        await setWatchlisted(userUUID, config, { k: event.type, t: titleType(event.metaId, event.type), i: event.metaId }, event.action === 'libraryAdd');
+        await setWatchlisted(userUUID, config, { k: own.type, t: titleType(own.metaId, own.type), i: own.metaId }, own.action === 'libraryAdd');
       }).catch((error) => consola.error(`[Stremio] ${resource} ${type}/${id} failed: ${error.message}`));
     });
   };
@@ -6229,8 +6234,7 @@ addon.get("/stremio/:userUUID/subtitles/:type/:id{/:extra}.json", async function
       // Import and call subtitle handler
       const { handleSubtitleRequest } = require('./lib/subtitleHandler');
       
-      // Call handler synchronously (no await)
-      const result = handleSubtitleRequest(type, id, config, userUUID);
+      const result = handleSubtitleRequest(type, await fromStreamId(userUUID, id), config, userUUID);
       
       // Return empty subtitle response immediately
       return respond(req, res, result, { cacheMaxAge: 0 });

@@ -57,7 +57,8 @@ async function getMetaFromImdb(imdbId: string, type: string, stremioId?: string)
                 }
                 return meta;
             }
-            return undefined;
+            // Cinemeta answered and does not list it, unlike undefined, which is a failed read.
+            return null;
         } catch (error: any) {
             console.warn(
                 `Could not fetch meta for ${imdbId} from Cinemeta for type ${type}. Error: ${error.message}`

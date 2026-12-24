@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 // Copyright (C) 2026 cedya77 and AIOMetadata contributors, see NOTICE
 import { envInt } from '../../utils/envNumber';
+import { fromStreamId } from '../streamIds';
 import { videoIdAliases } from './aliases';
 import {
   combineHistoryBodies,
@@ -71,6 +72,9 @@ export const nuvioHistorySource: HistorySource = {
       const ids = { imdb: number === undefined ? id : undefined, tmdb: scheme === 'tmdb' ? number : undefined, tvdb: scheme === 'tvdb' ? number : undefined };
       return remembered(`${kind}\u0000${id}`, async () => (kind === 'movie' ? filmSpellings(ids) : showSpellings(ids)));
     };
+    // Nuvio keeps the season and episode shown, so an id that agrees with them was sent before the show was renumbered.
+    const ownVideo = async (id: string | null, season: number | null, episode: number | null) =>
+      (usableVideo(id) && !id!.endsWith(`:${season}:${episode}`) ? fromStreamId(userUUID, id!) : usableVideo(id));
     const episodeSpellings = async (contentId: string, season: number | null, episode: number | null, given: string | null): Promise<string[]> => {
       const list = looked.values.get(contentId) ?? null;
       const placed = given && (!list || list.some((ref) => ref.id === given)) ? given : placeEpisode(contentId, season, episode, list) ?? given;
@@ -98,7 +102,7 @@ export const nuvioHistorySource: HistorySource = {
       for (const row of profile.progress) {
         const resume = resumeOfProgress(row);
         if (!resume) continue;
-        const spellings = row.kind === 'movie' ? await titleSpellings(row.contentId, 'movie') : await episodeSpellings(row.contentId, row.season, row.episode, usableVideo(row.videoId));
+        const spellings = row.kind === 'movie' ? await titleSpellings(row.contentId, 'movie') : await episodeSpellings(row.contentId, row.season, row.episode, await ownVideo(row.videoId, row.season, row.episode));
         if (spellings.length) rows.progress.push({ spellings, kind: row.kind, at: row.lastWatched, progress: resume });
       }
       for (const row of profile.library) {

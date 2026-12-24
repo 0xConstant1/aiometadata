@@ -91,6 +91,7 @@ const MDBLIST_GENRES_TTL = 30 * 24 * 60 * 60;
 const STREMTHRU_GENRES_TTL = 7 * 24 * 60 * 60;
 const LUMIERE_GENRES_TTL = 30 * 24 * 60 * 60;
 function ANILIST_CATALOG_TTL() { return parseInt(process.env.ANILIST_CATALOG_TTL || String(24 * 60 * 60), 10); }
+const EPISODE_NUMBERS_UNREAD_TTL = 60 * 60;
 function AWAITING_IMDB_TTL() { return parsePositiveIntEnv(process.env.ANIME_LIST_UPDATE_INTERVAL_HOURS, 24) * 60 * 60; }
 
 
@@ -2015,6 +2016,10 @@ async function writeMetaComponentsWithConfig({ config, metaId, result, ttl = MET
   const awaitingImdb = !!meta._awaitingImdb;
   delete meta._awaitingImdb;
   if (awaitingImdb) ttl = Math.min(ttl, AWAITING_IMDB_TTL());
+  // Built while IMDb's episode list could not be read, so its stream ids may be wrong.
+  const episodeNumbersUnread = !!meta._episodeNumbersUnread;
+  delete meta._episodeNumbersUnread;
+  if (episodeNumbersUnread) ttl = Math.min(ttl, EPISODE_NUMBERS_UNREAD_TTL);
 
   normalizeMetaReleaseAvailability(meta);
 
@@ -2125,7 +2130,7 @@ async function writeMetaComponentsWithConfig({ config, metaId, result, ttl = MET
 
   try {
     const coldStore = require('./metaColdStore');
-    if (coldStore.isEnabled() && !awaitingImdb) {
+    if (coldStore.isEnabled() && !awaitingImdb && !episodeNumbersUnread) {
       coldStore.writeThrough(meta, entries.map(({ legacyKey, componentData }) => ({ cacheKey: legacyKey, componentData })));
     }
   } catch (coldErr: any) {

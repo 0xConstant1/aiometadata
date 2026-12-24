@@ -16,8 +16,9 @@ export function applySeasonNumberingProjection(meta: any, config: any): any {
 
   meta.videos = videos.map((video: any) => {
     if (video?._tvdbSeason == null) return video;
-    const { _tvdbSeason, ...rest } = video;
-    if (!years) return rest;
+    const { _tvdbSeason, _streamId, ...rest } = video;
+    if (!years) return _streamId ? { ...rest, _streamId } : rest;
+    // Years are chosen for stream sources that number by them, so they are sent as they are.
     yearOf.set(video.season, _tvdbSeason);
     const match = typeof video.id === 'string' ? video.id.match(SEASON_EPISODE_ID) : null;
     if (match && Number(match[2]) === video.season && Number(match[3]) === video.episode) {

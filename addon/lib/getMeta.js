@@ -11,6 +11,8 @@ const { to3LetterCode, to3LetterCodeResolved } = require('./language-map');
 const { tvdbLanguageChain, pickTranslation, pickArtwork, classifyTvdbLocalization } = require('../utils/tvdbLanguage');
 const jikan = require('./mal');
 const TVDB_IMAGE_BASE = 'https://artworks.thetvdb.com';
+// How long a finished meta waits for Cinemeta's episode list.
+const IMDB_EPISODES_WAIT_MS = 2000;
 const idMapper = require('./id-mapper');
 const { resolveAnidbEpisodeFromTvdbEpisode } = require('./anime-list-mapper');
 const fanart = require('../utils/fanart');
@@ -30,6 +32,7 @@ const { withEpisodeOrder } = require('../utils/episodeOrder');
 const { buildCertificationMap } = require('../utils/contentRating');
 const { tmdbDetails, tvdbSeriesDetails, tvdbMovieDetails, tvmazeDetails, jikanDetails } = require('./metaDetails');
 const { resolveSeriesRuntime } = require('./tmdbSeriesRuntime');
+const { withStreamIds } = require('./streamIds');
 
 
 const logger = consola.withTag('Meta');
@@ -1709,6 +1712,7 @@ async function buildTmdbSeriesResponse(stremioId, seriesData, language, config, 
     tmdbId: w.id
   })).filter(w => w.name);
   let videos = [];
+  let episodeNumbersUnread = false;
   const tmdbSeasons = (seasons || []).filter(season => season.season_number != 0);
   const tmdbSeasonPosters = {};
   tmdbSeasons.forEach(season => {
@@ -1739,7 +1743,7 @@ async function buildTmdbSeriesResponse(stremioId, seriesData, language, config, 
     const cinemetaPromise = imdbId
       ? imdb.getMetaFromImdb(imdbId, 'series', stremioId).catch(error => {
           logger.warn(`[ID Builder] Failed to fetch Cinemeta videos for IMDB ${imdbId}:`, error.message || error || 'Unknown error');
-          return null;
+          return undefined;
         })
       : Promise.resolve(null);
 
@@ -2002,6 +2006,7 @@ async function buildTmdbSeriesResponse(stremioId, seriesData, language, config, 
 
     
     videos = (await Promise.all(videosPromises)).filter(Boolean);
+    ({ videos, unread: episodeNumbersUnread } = withStreamIds(videos, seasonDetails.flatMap(season => (season.episodes || []).map(ep => ep.air_date)), imdbId, imdbMeta));
   }
   const runtime = await resolveSeriesRuntime(seriesData, loadedSeasonDetails);
   let overview = seriesData.overview;
@@ -2037,6 +2042,7 @@ async function buildTmdbSeriesResponse(stremioId, seriesData, language, config, 
   logger.debug(`[TmdbSeriesMeta] imdbId: ${imdbId}, stremioId: ${stremioId}`);
   const meta = {
     id: imdbId || stremioId,
+    ...(episodeNumbersUnread ? { _episodeNumbersUnread: true } : {}),
     type: 'series',
     _metaProvider: 'tmdb',
     keywords: moviedb.keywordNamesOf(seriesData),
@@ -2445,6 +2451,7 @@ async function buildTvdbSeriesResponse(stremioId, tvdbShow, tvdbEpisodes, langua
 
 
   let videos = [];
+  let episodeNumbersUnread = false;
   let officialSeasons = (tvdbShow.seasons || [])
     .filter(s => s.type?.type === 'official')
     .sort((a, b) => a.number - b.number);
@@ -2506,6 +2513,10 @@ async function buildTvdbSeriesResponse(stremioId, tvdbShow, tvdbEpisodes, langua
     // Without an IMDb id, an anime under the IMDb provider numbers its episodes by the id it was asked by, as its meta id does.
     const askedEpisodeIds = isAnime && !imdbId && idProvider !== 'kitsu' && idProvider !== 'mal'
       ? (stremioId.startsWith('mal:') ? 'mal' : stremioId.startsWith('kitsu:') ? 'kitsu' : null)
+      : null;
+    // The other orders were never checked against Cinemeta's list.
+    const imdbMeta = imdbId && ['default', 'official'].includes(config.tvdbSeasonType || 'default')
+      ? imdb.getMetaFromImdb(imdbId, 'series').catch(() => undefined)
       : null;
     const nowMs = Date.now();
     videos = await Promise.all(
@@ -2627,6 +2638,8 @@ async function buildTvdbSeriesResponse(stremioId, tvdbShow, tvdbEpisodes, langua
           };
         })
     );
+    const imdbEpisodes = imdbMeta && await Promise.race([imdbMeta, new Promise(resolve => setTimeout(resolve, IMDB_EPISODES_WAIT_MS))]);
+    ({ videos, unread: episodeNumbersUnread } = withStreamIds(videos, episodeList.map(episode => episode.aired), imdbId, imdbEpisodes));
   }
   
   // Fallback to IMDB logo if logo is still missing (should work for both includeVideos=true and false)
@@ -2661,6 +2674,7 @@ async function buildTvdbSeriesResponse(stremioId, tvdbShow, tvdbEpisodes, langua
   const meta = {
     id: isAnime && !(prefersImdb && imdbId) ? stremioId : imdbId || stremioId,
     ...(prefersImdb && !imdbId ? { _awaitingImdb: true } : {}),
+    ...(episodeNumbersUnread ? { _episodeNumbersUnread: true } : {}),
     type: 'series',
     _metaProvider: 'tvdb',
     keywords: tmdbKeywords,

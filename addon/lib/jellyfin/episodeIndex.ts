@@ -31,6 +31,7 @@ export interface SeriesIndex {
   genres?: string[];
   videos: Array<{
     id: string;
+    _streamId?: string;
     season: number | null;
     episode: number;
     title?: string;
@@ -72,7 +73,7 @@ function metaHash(config: any, metaId: string): string {
 }
 
 function sharedKey(config: any, metaId: string): string {
-  return `jf:epx:v2:${metaHash(config, metaId)}:${metaId}`;
+  return `jf:epx:v3:${metaHash(config, metaId)}:${metaId}`;
 }
 
 function memoryKey(userUUID: string, config: any, metaId: string): string {
@@ -97,6 +98,7 @@ function trim(meta: any): SeriesIndex {
     genres: Array.isArray(meta.genres) ? meta.genres.map(String) : [],
     videos: videos.map((video: any) => ({
       id: String(video?.id ?? ''),
+      ...(video?._streamId ? { _streamId: String(video._streamId) } : {}),
       season: Number.isInteger(video?.season) ? video.season : null,
       episode: Number(video?.episode),
       ...(video?.title ? { title: video.title } : {}),
